@@ -159,18 +159,20 @@ export default function App() {
   }, [authReady, uid]);
 
   const fetchLiveUpdates = useCallback(async () => {
+    const isJson = (res: Response) =>
+      res.ok && (res.headers.get('content-type') ?? '').includes('application/json');
+
     try {
       const [statusRes, reportsRes] = await Promise.all([
         fetch('/api/crawl/status'),
         fetch('/api/crawl/reports'),
       ]);
-      const statusIsJson =
-        statusRes.ok && (statusRes.headers.get('content-type') ?? '').includes('application/json');
-      const reportsIsJson =
-        reportsRes.ok &&
-        (reportsRes.headers.get('content-type') ?? '').includes('application/json');
 
-      if (statusIsJson) {
+      let gotStatus = false;
+      let gotReports = false;
+
+      if (isJson(statusRes)) {
+        gotStatus = true;
         const st = (await statusRes.json()) as CrawlStatusSnapshot;
         setCrawlStatus(st);
         const ageMs = st.lastCrawlFinishedAt
@@ -184,7 +186,9 @@ export default function App() {
           }).catch(() => {});
         }
       }
-      if (reportsIsJson) {
+
+      if (isJson(reportsRes)) {
+        gotReports = true;
         const data = (await reportsRes.json()) as { reports?: IncidentRecord[] };
         if (Array.isArray(data.reports)) {
           setCrawledReports(data.reports);
@@ -195,8 +199,46 @@ export default function App() {
           }
         }
       }
+
+      // Static hosting fallback (GitHub Pages / Netlify Drop)
+      if (!gotStatus || !gotReports) {
+        const [staticStatusRes, staticReportsRes] = await Promise.all([
+          !gotStatus ? fetch('./crawl-data/status.json') : Promise.resolve(null),
+          !gotReports ? fetch('./crawl-data/reports.json') : Promise.resolve(null),
+        ]);
+        if (staticStatusRes && isJson(staticStatusRes)) {
+          const st = (await staticStatusRes.json()) as CrawlStatusSnapshot;
+          setCrawlStatus(st);
+        }
+        if (staticReportsRes && isJson(staticReportsRes)) {
+          const data = (await staticReportsRes.json()) as { reports?: IncidentRecord[] };
+          if (Array.isArray(data.reports)) {
+            setCrawledReports(data.reports);
+            try {
+              localStorage.setItem(STORAGE_CRAWL_CACHE_KEY, JSON.stringify(data.reports.slice(0, 200)));
+            } catch {
+              // ignore storage quota errors
+            }
+          }
+        }
+      }
     } catch {
-      // Backend crawler may still be booting; keep cached reports and retry next poll
+      // Final fallback to bundled static snapshot on network error
+      try {
+        const [staticStatusRes, staticReportsRes] = await Promise.all([
+          fetch('./crawl-data/status.json'),
+          fetch('./crawl-data/reports.json'),
+        ]);
+        if (isJson(staticStatusRes)) {
+          setCrawlStatus((await staticStatusRes.json()) as CrawlStatusSnapshot);
+        }
+        if (isJson(staticReportsRes)) {
+          const data = (await staticReportsRes.json()) as { reports?: IncidentRecord[] };
+          if (Array.isArray(data.reports)) setCrawledReports(data.reports);
+        }
+      } catch {
+        // keep cached reports
+      }
     }
   }, []);
 

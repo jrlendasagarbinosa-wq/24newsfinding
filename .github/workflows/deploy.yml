@@ -3,6 +3,8 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: ['main', 'master']
+  schedule:
+    - cron: '*/30 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -27,7 +29,11 @@ jobs:
           node-version: 20
 
       - name: Install dependencies
-        run: npm install
+        run: npm install --no-audit --no-fund
+
+      - name: Crawl latest Bangladesh news (152 outlets)
+        continue-on-error: true
+        run: node scripts/crawl-static.mjs
 
       - name: Build production bundle
         env:
